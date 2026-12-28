@@ -239,6 +239,9 @@ body.sorting .grip{cursor:grabbing}
 .ftag{display:inline-block;margin:.1em .3em .1em 0;padding:.05em .5em;border-radius:.3em;font-weight:700}
 .ntc{padding:6px 14px;border-radius:8px;background:#fff8e1;border:1px solid #8a6d00;color:#000;font-size:14px;font-weight:600}
 .noadd .day .add{display:none}
+/* 閲覧のみの人：変更のボタンを出さない */
+.viewer #addBtn,.viewer #fabAdd,.viewer .day .add,.viewer [data-add],.viewer .edonly{display:none!important}
+.mrow .vwonly,.mrow.vw .novw{display:none}.mrow.vw .vwonly{display:block}
 .bar .mm{font-size:.86em;line-height:1.3;margin-top:.15em;word-break:break-all;color:#3c4752}
 .bar ul{margin:.2em 0 0;padding:0;list-style:none;font-size:.88em;line-height:1.3}
 .bar li{word-break:break-all}
@@ -823,7 +826,7 @@ const holidayMap = () => new Map(holidayList().map(h => [h.date, h.name]));
 // 週の始まり：ログインした人の設定 → このブラウザの設定 → 日曜
 function weekStartDay() {
   const m = state && state.members && state.members.find(x => x.id === state.settings.currentUserId);
-  if (m && /^[0-6]$/.test(String(m.weekStart))) return Number(m.weekStart);
+  if (m && !isViewer(m) && /^[0-6]$/.test(String(m.weekStart))) return Number(m.weekStart);
   try { const v = localStorage.getItem(KEY + '-weekStart'); if (/^[0-6]$/.test(v)) return Number(v); } catch (e) {}
   return Number(UI.def.week);
 }
@@ -880,6 +883,13 @@ const chipsOf = e => e.memberIds.map(member).filter(Boolean).sort(byLead(e)).map
 // 承認のしくみは廃止（2026-11-25）：誰の変更もすぐ反映。設定を変えられるのは管理者だけ
 const pendingFor = () => null;
 const isAdmin = (m = me()) => !!m && (m.role === 'admin' || m.role === 'approver');
+// 閲覧のみ：何人かで1つのIDを使う。変更はサーバーも受け付けない。表示の好みと未読は、IDではなくこの端末に覚える
+const isViewer = (m = me()) => !!m && m.role === 'viewer';
+const workers = () => state.members.filter(m => !isViewer(m));      // 案件に参加する人（閲覧のみの人を除く）
+const SEEN_KEY = KEY + '-seen';
+const seenAt = () => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0; } catch (e) { return 0; } };
+const setSeen = t => { try { localStorage.setItem(SEEN_KEY, String(t)); } catch (e) {} };
+const isRead = (n, u = me()) => isViewer(u) ? (Number(n.at) || 0) <= seenAt() : n.readBy.includes(u.id);
 const KIND = { create: '新規', update: '変更', delete: '削除' };
 
 /* ==================== 根本設定（表示・項目・言葉・色を、プログラムを直さずに変えるしくみ） ====================
@@ -1060,16 +1070,17 @@ function render() {
   $('#board').classList.toggle('normal', view.density === 'normal');
   $('#board').classList.toggle('detail', view.density === 'detail');
   // ユーザー
-  $('#who').textContent = `${shortName(me().name)}（${me().login}）${isAdmin() ? '・管理者' : ''}`;
+  $('#who').textContent = `${shortName(me().name)}（${me().login}）${isAdmin() ? '・管理者' : isViewer() ? '・閲覧のみ' : ''}`;
+  document.body.classList.toggle('viewer', isViewer());
   $('#adminBtn').hidden = !isAdmin();
   $('#gear').title = `個人設定（ログイン中：${$('#who').textContent}）表示名・週の始まり・パスワード`;
   // 凡例
   // 区分名（洗浄など）の一覧は表示しない（2026-12-07 ご要望）。人の絞り込みだけ置く
   view.hidden.clear();
-  $('#legend').innerHTML = (W('notice') ? `<div class="ntc" role="note">${esc(W('notice'))}</div>` : '') + (UI.on.mine ? `<button type="button" class="chip mine ${view.onlyMine ? 'on' : ''}" data-mine="1" aria-pressed="${!!view.onlyMine}" title="自分（${esc(me().name)}）が参加する案件だけを表示">${mChip(me())} 自分のみ</button>` : '')
+  $('#legend').innerHTML = (W('notice') ? `<div class="ntc" role="note">${esc(W('notice'))}</div>` : '') + (UI.on.mine && !isViewer() ? `<button type="button" class="chip mine ${view.onlyMine ? 'on' : ''}" data-mine="1" aria-pressed="${!!view.onlyMine}" title="自分（${esc(me().name)}）が参加する案件だけを表示">${mChip(me())} 自分のみ</button>` : '')
     + (UI.on.people ? `<button type="button" class="chip mine ${view.people.size ? 'on' : ''}" data-people="1" title="表示する人を選ぶ">👥 表示する人：${view.people.size ? [...view.people].map(member).filter(Boolean).map(m => esc(dispName(m))).join('・') : '全員'} ▾</button>` : '');
   // バッジ
-  const unread = visibleNotes().filter(n => !n.readBy.includes(me().id)).length;
+  const unread = visibleNotes().filter(n => !isRead(n)).length;
   const pend = 0;
   $('#badge').textContent = (unread + pend) || '';
   $('#badge2').textContent = (unread + pend) || '';   // スマホのメニューボタンにも未読数
@@ -1106,7 +1117,7 @@ function render() {
       const p = x.ghost ? null : pendingFor(e.id);
       const badge = x.ghost ? '<span class="pend">新規・承認待ち</span>' : p ? `<span class="pend">${KIND[p.kind]}・承認待ち</span>` : '';
       const pos = multi ? `grid-column:${cs}/${ce + 1};grid-row:${lane + 2};` : '';
-      const bar = `<div class="bar ${cl ? 'cl' : ''} ${cr ? 'cr' : ''} ${x.ghost ? 'ghost' : ''} ${tentCls(e)}" draggable="${!x.ghost && UI.on.drag}" data-id="${e.id}" data-ghost="${x.ghost || ''}"
+      const bar = `<div class="bar ${cl ? 'cl' : ''} ${cr ? 'cr' : ''} ${x.ghost ? 'ghost' : ''} ${tentCls(e)}" draggable="${!x.ghost && UI.on.drag && !isViewer()}" data-id="${e.id}" data-ghost="${x.ghost || ''}"
         style="${pos}${evStyle(e)}" title="${esc(evTip(e))}">${evBody(e, LV, cl, cr)}${badge}</div>`;
       if (multi) bars += bar; else stacks[cs - 1].push(bar);
     }
@@ -1293,7 +1304,7 @@ let prefTimer;
 function rememberPrefs() {
   try { localStorage.setItem(KEY + '-zoom', String(view.zoom)); localStorage.setItem(KEY + '-mode', view.mode); } catch (e) {}
   const m = state && state.members && state.members.find(x => x.id === state.settings.currentUserId);
-  if (!m || document.body.classList.contains('locked')) return;
+  if (!m || isViewer(m) || document.body.classList.contains('locked')) return;
   clearTimeout(prefTimer);
   prefTimer = setTimeout(() => {            // 連続で押したときは最後の1回だけ保存
     if (m.viewMode === view.mode && Number(m.zoom || 1) === view.zoom) return;
@@ -1301,7 +1312,7 @@ function rememberPrefs() {
   }, 1200);
 }
 function applyPrefs(m) {                     // ログインした人の表示設定を反映
-  if (!m) return;
+  if (!m || isViewer(m)) return;
   if (m.viewMode === 'fit' || m.viewMode === 'scroll') view.mode = m.viewMode;
   if (Number(m.zoom) > 0) view.zoom = Number(m.zoom);
 }
@@ -1357,10 +1368,10 @@ function detailHtml(e, req, ghostId) {
     ${v('memo') && e.memo ? `<h3>${esc(W('memo'))}</h3><div style="white-space:pre-wrap">${esc(e.memo)}</div>` : ''}
     ${v('updated') && e.updatedBy ? `<div class="hint" style="margin-top:12px">最終更新：${esc(e.updatedBy)}${e.updatedAt ? '（' + fmtTime(e.updatedAt) + '）' : ''}</div>` : ''}
     <div class="actions">
-      ${UI.on.copy ? `<button data-act="copy" data-id="${e.id}" title="同じ内容で別の日の案件を作る">⧉ 複製</button>` : ''}
+      ${UI.on.copy && !isViewer() ? `<button data-act="copy" data-id="${e.id}" title="同じ内容で別の日の案件を作る">⧉ 複製</button>` : ''}
       ${req && isAp ? `<button class="danger" data-act="reject" data-req="${req.id}">却下</button><button class="ok" data-act="approve" data-req="${req.id}">承認する</button>` : ''}
       ${req && req.byId === me().id ? `<button data-act="cancel" data-req="${req.id}">依頼を取り消す</button>` : ''}
-      ${!ghostId ? `<button class="danger" data-act="del" data-id="${e.id}">削除</button><button class="primary" data-act="edit" data-id="${e.id}">✏ 編集</button>` : ''}
+      ${!ghostId && !isViewer() ? `<button class="danger" data-act="del" data-id="${e.id}">削除</button><button class="primary" data-act="edit" data-id="${e.id}">✏ 編集</button>` : ''}
       <button data-act="close">閉じる</button>
     </div>`;
 }
@@ -1380,6 +1391,7 @@ function fieldInput(f, val) {
 }
 
 function canEdit(id) {
+  if (isViewer()) { toast('このIDは閲覧のみです。変更はできません'); return false; }
   const p = pendingFor(id);
   if (p && me().role !== 'approver') { toast('この案件は承認待ちの変更があります。承認されてから編集してください'); return false; }
   return true;
@@ -1387,7 +1399,7 @@ function canEdit(id) {
 
 function openEditor(id, date, copyFrom) {
   const e = id ? state.events.find(x => x.id === id) : null;
-  if (id && !canEdit(id)) return;
+  if ((id || isViewer()) && !canEdit(id)) return;
   const src = copyFrom ? state.events.find(x => x.id === copyFrom) : null;   // 複製の元
   const d = date || (e ? e.start : ymd(new Date()));
   const v = e || (src ? { ...src, items: [...src.items], memberIds: [...src.memberIds] }
@@ -1418,7 +1430,7 @@ function openEditor(id, date, copyFrom) {
     </div>
     <div class="timepick ${UI.on.tp ? off('time') : 'hidden'}"><button type="button" data-tp="">${esc(W('allday'))}（時刻なし）</button>${tp.map(t => `<button type="button" data-tp="${SAFE_TIME(t)}">${t}</button>`).join('')}</div></div>
     <div class="ed-mem ${off('members')}"><span class="f">${esc(W('members'))}${rq('members')} <span class="hint">押すたびに「${esc([W('conf'), UI.on.st_tent && W('tent'), UI.on.st_lead && W('lead'), '外す'].filter(Boolean).join(' → '))}」と切り替わります</span></span>
-    <div class="pick">${state.members.map(m => { const s = !v.memberIds.includes(m.id) ? '' : mState(v, m.id);
+    <div class="pick">${state.members.filter(m => !isViewer(m) || v.memberIds.includes(m.id)).map(m => { const s = !v.memberIds.includes(m.id) ? '' : mState(v, m.id);
       return `<button type="button" class="pk ${s}" data-pk="${m.id}" data-st="${s}" aria-pressed="${!!s}">${mChip(m)}<span class="pkn" title="${esc(m.name)}">${esc(m.name)}</span><span class="pks">${ST_NAME[s] || ''}</span></button>`; }).join('')}</div></div>
     ${inF.length ? `<div class="cfgrid ed-cf">${inF.map(f => fieldInput(f, String((v.fields || {})[f.id] || ''))).join('')}</div>` : ''}
     <div class="ed-items ${off('items')}"><label class="f" for="fItems">${esc(W('items'))}${rq('items')} <span class="hint">1行に1つずつ書いてください</span></label>
@@ -1501,6 +1513,7 @@ function describe(kind, b, a) {
 }
 
 function submitChange(kind, before, after) {
+  if (!canEdit((after || before).id)) return render();
   const u = me(), x = after || before;
   if (after) { after.updatedBy = shortName(u.name); after.updatedAt = Date.now(); }   // 誰がいつ変えたかを残す
   const needs = false;   // 承認は廃止：誰の変更もすぐ反映し、全員に通知
@@ -1585,11 +1598,12 @@ function renderDrawer() {
   $('#drawerBody').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><h3 style="font-size:14px;margin:0">お知らせ</h3>
     ${notes.length && isAdmin() ? '<button data-act="clearNotes" class="hint" style="font-size:12px">一覧を空にする</button>' : ''}</div>
-    ${notes.length ? notes.map(n => `<div class="card ${n.readBy.includes(u.id) ? '' : 'unread'}">
+    ${notes.length ? notes.map(n => `<div class="card ${isRead(n, u) ? '' : 'unread'}">
       <div class="ttl">${esc(n.title)}</div><div class="tm">${fmtTime(n.at)}</div><pre>${esc(n.body)}</pre>
-      <div class="btns"><button data-act="mail" data-note="${n.id}" title="${esc(recipients(n).join(', ') || '宛先未設定')}">✉ メールで送る</button></div></div>`).join('')
+      <div class="btns edonly"><button data-act="mail" data-note="${n.id}" title="${esc(recipients(n).join(', ') || '宛先未設定')}">✉ メールで送る</button></div></div>`).join('')
       : '<div class="empty">お知らせはありません</div>'}`;
   // 開いたら既読に
+  if (isViewer(u)) { if (notes.some(n => !isRead(n, u))) { setSeen(Math.max(Date.now(), ...notes.map(n => Number(n.at) || 0))); render(); } return; }
   let changed = false;
   notes.forEach(n => { if (!n.readBy.includes(u.id)) { n.readBy.push(u.id); changed = true; } });
   if (changed) { save(); render(); }
@@ -1600,21 +1614,21 @@ let draft;
 /* 個人設定：だれでも（自分の表示名・メール・週の始まり・パスワード） */
 const WEEKDAYS = ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'];
 function openSettings() {
-  const u = me();
+  const u = me(), vw = isViewer(u);
   openModal(`<h2>個人設定</h2>
-    <div class="hint">ここで変えた内容は、あなた（${esc(u.name)}）だけに関係します。</div>
-    <div class="${UI.on.p_disp ? '' : 'hidden'}"><h3>表示名</h3>
+    <div class="hint">${vw ? `「${esc(u.name)}」は閲覧のみのIDです。ここで変えた内容は、この端末だけに関係します。パスワードは管理者が変えます。` : `ここで変えた内容は、あなた（${esc(u.name)}）だけに関係します。`}</div>
+    <div class="${UI.on.p_disp && !vw ? '' : 'hidden'}"><h3>表示名</h3>
     <div class="row2"><div><label class="f" for="pDisp">カレンダーに出る名前 <span class="hint">空欄なら名前の1文字目（${esc(shortName(u.name).charAt(0))}）</span></label>
       <input id="pDisp" maxlength="10" value="${esc(u.displayName || '')}" placeholder="${esc(shortName(u.name).charAt(0))}"></div>
       <div><label class="f">見え方（色・${esc(W("staff"))}／${esc(W("part"))}は管理者が設定）</label><div style="padding-top:6px" id="pPrev">${mChip(u, null, true)}</div></div></div></div>
     <div class="${UI.on.p_week ? '' : 'hidden'}"><h3>週の始まり</h3>
     <label class="f" for="pWeek">月・週の表示で左端に来る曜日</label>
     <select id="pWeek">${WEEKDAYS.map((w, i) => `<option value="${i}" ${weekStartDay() === i ? 'selected' : ''}>${w}</option>`).join('')}</select></div>
-    <div class="${UI.on.p_mail ? '' : 'hidden'}"><h3>メールアドレス</h3>
+    <div class="${UI.on.p_mail && !vw ? '' : 'hidden'}"><h3>メールアドレス</h3>
     <label class="f" for="pMail">お知らせメールの宛先</label>
     <input id="pMail" type="email" value="${esc(u.email || '')}" placeholder="name@example.com"></div>
-    <div class="actions ${UI.on.p_disp || UI.on.p_week || UI.on.p_mail ? '' : 'hidden'}" style="justify-content:flex-start"><button class="primary" data-act="savePersonal">個人設定を保存</button></div>
-    ${pwSection()}
+    <div class="actions ${UI.on.p_week || (!vw && (UI.on.p_disp || UI.on.p_mail)) ? '' : 'hidden'}" style="justify-content:flex-start"><button class="primary" data-act="savePersonal">個人設定を保存</button></div>
+    ${vw ? '' : pwSection()}
     ${isAdmin() ? `<h3>管理者設定</h3><div class="hint">メンバー・色・${esc(W("staff"))}／${esc(W("part"))}・現場区分・祝日・メール連携は管理者設定で変更します。</div>
       <button data-act="openAdmin" style="margin-top:8px">管理者設定を開く</button>` : ''}
     <div class="actions"><button data-act="close">閉じる</button></div>`);
@@ -1622,6 +1636,7 @@ function openSettings() {
 }
 function savePersonal() {
   const u = me();
+  if (isViewer(u)) { try { localStorage.setItem(KEY + '-weekStart', $('#pWeek').value); } catch (e) {} render(); closeModal(); return toast('この端末の設定を保存しました'); }
   const mail = $('#pMail').value.trim();
   if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return toast('メールアドレスの形が正しくありません');
   u.displayName = $('#pDisp').value.trim().slice(0, 10);
@@ -1683,6 +1698,7 @@ function syncDraft() {
     m.name = r.querySelector('.mn').value.trim() || '名前未設定'; m.login = r.querySelector('.ml').value.trim();
     m.email = r.querySelector('.me').value.trim(); m.role = r.querySelector('.mr').value;
     m.displayName = r.querySelector('.md').value.trim().slice(0, 10); m.color = r.querySelector('.mcol').value; m.empType = r.querySelector('.mt').value;
+    const np = r.querySelector('.mpw').value.trim(); if (isViewer(m) && np.length >= 4) m.passHash = hashPw(np);   // 閲覧のみのIDのパスワードは管理者が決める
   });
   document.querySelectorAll('[data-hidx]').forEach(r => {
     const h = draft.holidays[Number(r.dataset.hidx)]; if (!h) return;
@@ -1709,7 +1725,7 @@ function renderSettings() {
       <div class="adnav" role="tablist" aria-label="管理者設定の内容">${AD_TABS.filter(([id]) => adOn(id)).map(([id, t]) => `<button type="button" role="tab" data-act="adTab" data-id="${id}" aria-selected="${d.tab === id}" tabindex="${d.tab === id ? 0 : -1}">${t}</button>`).join('')}</div></div>
     ${sec('mem', `<h3>メンバー（${d.members.length}人）</h3>
       <div class="hint">左の点々をつかんで動かすか、矢印で順番を入れ替えます。カレンダーの札や、参加メンバーを選ぶ画面もこの順になります。</div>
-      <ol class="mlist">${d.members.map((m, i) => { const op = d.open.has(m.id); return `<li class="mrow" data-mrow="${m.id}">
+      <ol class="mlist">${d.members.map((m, i) => { const op = d.open.has(m.id); return `<li class="mrow ${isViewer(m) ? 'vw' : ''}" data-mrow="${m.id}">
         <div class="mhead">
           <button type="button" class="grip" tabindex="-1" aria-hidden="true" title="つかんで動かす"><svg viewBox="0 0 16 24"><circle cx="4" cy="4" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="4" cy="20" r="2"/><circle cx="12" cy="20" r="2"/></svg></button>
           <span class="mno">${i + 1}</span>
@@ -1720,13 +1736,14 @@ function renderSettings() {
         </div>
         <div class="mbody" ${op ? '' : 'hidden'}>
           <label><span class="f">名前</span><input class="mn" value="${esc(m.name)}"></label>
-          <label><span class="f">表示名 <span class="hint">空欄なら1文字目</span></span><input class="md" value="${esc(m.displayName || '')}" maxlength="10" placeholder="${esc(shortName(m.name).charAt(0))}"></label>
-          <label><span class="f">色 <span class="hint">薄い色は黒い文字になります</span></span><input type="color" class="mcol" value="${m.color}"></label>
-          <label><span class="f">雇用</span><select class="mt"><option value="staff" ${m.empType !== 'part' ? 'selected' : ''}>${esc(W('staff'))}</option><option value="part" ${m.empType === 'part' ? 'selected' : ''}>${esc(W('part'))}</option></select></label>
+          <label class="novw"><span class="f">表示名 <span class="hint">空欄なら1文字目</span></span><input class="md" value="${esc(m.displayName || '')}" maxlength="10" placeholder="${esc(shortName(m.name).charAt(0))}"></label>
+          <label class="novw"><span class="f">色 <span class="hint">薄い色は黒い文字になります</span></span><input type="color" class="mcol" value="${m.color}"></label>
+          <label class="novw"><span class="f">雇用</span><select class="mt"><option value="staff" ${m.empType !== 'part' ? 'selected' : ''}>${esc(W('staff'))}</option><option value="part" ${m.empType === 'part' ? 'selected' : ''}>${esc(W('part'))}</option></select></label>
           <label><span class="f">ログインID <span class="hint">ローマ字</span></span><input class="ml" value="${esc(m.login || '')}" placeholder="例：Okada"></label>
-          <label><span class="f">役割</span><select class="mr"><option value="editor" ${!isAdmin(m) ? 'selected' : ''}>一般</option><option value="admin" ${isAdmin(m) ? 'selected' : ''}>管理者</option></select></label>
-          <label><span class="f">メール</span><input class="me" value="${esc(m.email)}" type="email" placeholder="name@example.com"></label>
-          <div class="mact"><button type="button" data-act="resetPw" data-id="${m.id}">パスワードを 1234 に戻す</button><button type="button" class="danger" data-act="delMember" data-id="${m.id}">このメンバーを削除</button></div>
+          <label><span class="f">役割</span><select class="mr"><option value="editor" ${!isAdmin(m) && !isViewer(m) ? 'selected' : ''}>一般</option><option value="admin" ${isAdmin(m) ? 'selected' : ''}>管理者</option><option value="viewer" ${isViewer(m) ? 'selected' : ''}>閲覧のみ</option></select></label>
+          <label class="vwonly"><span class="f">パスワード <span class="hint">${m.passHash && m.passHash !== DEFAULT_PASS_HASH ? '入力済み（保存で確定）' : '決めるときだけ入力。4文字以上'}</span></span><input class="mpw" type="password" autocomplete="new-password"></label>
+          <label class="novw"><span class="f">メール</span><input class="me" value="${esc(m.email)}" type="email" placeholder="name@example.com"></label>
+          <div class="mact"><button type="button" class="novw" data-act="resetPw" data-id="${m.id}">パスワードを 1234 に戻す</button><button type="button" class="danger" data-act="delMember" data-id="${m.id}">このメンバーを削除</button></div>
         </div></li>`; }).join('')}</ol>
       <div class="sronly" id="memLive" aria-live="polite"></div>
       <div class="adbar"><button data-act="addMember">＋ メンバーを追加</button><span class="hint">新しい人の最初のパスワードは 1234 です。</span></div>`)}
@@ -1774,6 +1791,7 @@ function renderSettings() {
   $('.mlist').oninput = e => {                  // 入力中も、札と説明をその場で更新
     const r = e.target.closest('.mrow'); syncDraft();
     const m = draft.members.find(x => x.id === r.dataset.mrow);
+    r.classList.toggle('vw', isViewer(m));
     r.querySelector('.mprev').innerHTML = mChip(m, null); r.querySelector('.msum b').textContent = m.name; r.querySelector('.msum small').innerHTML = memRole(m);
   };
   $('.adnav').onkeydown = e => {                // 左右キーで見出しを移動
@@ -1795,7 +1813,7 @@ function adFail(tab, msg, memId) {
   if (memId) { memToggle(memId, true); $(`[data-mrow="${memId}"]`)?.scrollIntoView({ block: 'center' }); }
   toast(msg);
 }
-const memRole = m => `${esc(W(m.empType === 'part' ? 'part' : 'staff'))}・${isAdmin(m) ? '管理者' : '一般'}<span class="mid">・ID：${esc(m.login || '未入力')}</span>`;
+const memRole = m => `${isViewer(m) ? '閲覧のみ' : `${esc(W(m.empType === 'part' ? 'part' : 'staff'))}・${isAdmin(m) ? '管理者' : '一般'}`}<span class="mid">・ID：${esc(m.login || '未入力')}</span>`;
 function memToggle(id, on) {
   const r = $(`[data-mrow="${id}"]`); if (!r) return;
   const body = r.querySelector('.mbody'), show = on === undefined ? body.hidden : on;
@@ -1898,6 +1916,10 @@ function saveSettings() {
     m.login = m.login.charAt(0).toUpperCase() + m.login.slice(1).toLowerCase();
     if (seen.has(m.login)) return adFail('mem', `ログインID「${m.login}」が重複しています`, m.id);
     seen.add(m.login);
+    if (isViewer(m)) {                           // 閲覧のみ：何人かで使うIDなので、初期パスワードのままにはしない
+      const np = $(`[data-mrow="${m.id}"] .mpw`).value.trim();
+      if ((np && np.length < 4) || m.passHash === DEFAULT_PASS_HASH) return adFail('mem', `${m.name} さんのパスワードを、初期のもの以外で4文字以上で決めてください`, m.id);
+    }
   }
   if (!draft.members.some(m => isAdmin(m))) return toast('管理者を1人以上にしてください');
   if (!isAdmin(draft.members.find(m => m.id === me().id))) return toast('自分を一般にすると設定を変えられなくなります。別の管理者のアカウントで変更してください');
@@ -1929,7 +1951,7 @@ function openRoot() {
 const rtKey = () => JSON.stringify([diffUi(R.u), sanitizeFields(R.fields)]);
 const withRoot = fn => { const u = UI, f = state.settings.fields; UI = R.u; state.settings.fields = sanitizeFields(R.fields); try { return fn(); } finally { UI = u; state.settings.fields = f; } };
 function rtSample() {
-  const m = state.members, b = { id: 'x', title: '○○旅館 配管洗浄', siteId: (state.sites[0] || {}).id, start: '2026-12-24', end: '2026-12-24', startTime: '09:00', endTime: '17:00', items: ['薬品の準備', '近隣へのあいさつ'],
+  const m = workers(), b = { id: 'x', title: '○○旅館 配管洗浄', siteId: (state.sites[0] || {}).id, start: '2026-12-24', end: '2026-12-24', startTime: '09:00', endTime: '17:00', items: ['薬品の準備', '近隣へのあいさつ'],
     memberIds: m.slice(0, 4).map(x => x.id), leaderIds: m.slice(0, 1).map(x => x.id), tentativeIds: m.slice(3, 4).map(x => x.id), memo: '駐車場は建物の裏', tentative: false, tentNote: '', updatedBy: '見本', updatedAt: Date.now(), fields: {} };
   R.fields.forEach(f => { b.fields[f.id] = FT_OPT.includes(f.type) ? (f.options[0] || 'あり') : f.type === 'num' ? '3' : f.type === 'date' ? '2026-12-25' : '入力した内容'; });
   return [b, { ...b, id: 'y', title: '△△ホテル 現地調査', siteId: (state.sites[1] || state.sites[0] || {}).id, tentative: true, tentNote: 'お客様の返事待ち' }];
@@ -2118,8 +2140,8 @@ function saveRoot() {
 function openPeople() {
   openModal(`<h2>👥 表示する人</h2>
     <div class="hint">選んだ人が参加する案件だけを表示します（何も選ばなければ全員）。この設定はこの端末に覚えます。</div>
-    <div class="pick" style="margin-top:10px">${state.members.map(m => `<button type="button" class="pk ${view.people.has(m.id) ? 'conf' : ''}" data-pp="${m.id}" aria-pressed="${view.people.has(m.id)}">${mChip(m)}<span class="pkn">${esc(m.name)}</span></button>`).join('')}</div>
-    <div class="actions"><button data-act="peopleAll">全員を表示</button><button data-act="peopleMe">自分のみ</button><button class="primary" data-act="close">閉じる</button></div>`);
+    <div class="pick" style="margin-top:10px">${workers().map(m => `<button type="button" class="pk ${view.people.has(m.id) ? 'conf' : ''}" data-pp="${m.id}" aria-pressed="${view.people.has(m.id)}">${mChip(m)}<span class="pkn">${esc(m.name)}</span></button>`).join('')}</div>
+    <div class="actions"><button data-act="peopleAll">全員を表示</button>${isViewer() ? '' : '<button data-act="peopleMe">自分のみ</button>'}<button class="primary" data-act="close">閉じる</button></div>`);
   document.querySelectorAll('[data-pp]').forEach(b => b.onclick = () => {
     const id = b.dataset.pp; view.people.has(id) ? view.people.delete(id) : view.people.add(id);
     b.classList.toggle('conf', view.people.has(id)); b.setAttribute('aria-pressed', view.people.has(id));
@@ -2130,26 +2152,27 @@ function openPeople() {
 /* ========== 使い方 ========== */
 function openHelp() {
   openModal(`<h2>使い方</h2>
+  ${isViewer() ? '<div class="hint" style="font-size:14px">このIDは閲覧のみです。予定を見ることはできますが、追加・変更・削除はできません。</div>' : ''}
   <ul class="list" style="line-height:1.8">
-    <li><b>案件を追加</b>：右上の青い「案件を追加」（スマホは右下の丸いボタン）、または日付マスの「＋」・ダブルクリック。</li>
+    <li class="edonly"><b>案件を追加</b>：右上の青い「案件を追加」（スマホは右下の丸いボタン）、または日付マスの「＋」・ダブルクリック。</li>
     <li><b>時刻</b>：案件に開始・終了時刻を入れられます（空欄なら終日）。同じ日の予定は、終日 → 時刻の早い順に並びます。</li>
     <li><b>参加メンバー</b>：人ごとに色が決まっています。${legendText()}（${esc(W('lead'))}は先頭に表示）。案件の背景は区分の色、左端の帯は${esc(W('lead'))}の色です。編集画面で名前を押すたびに切り替わります。</li>
 <li><b>仮決定の案件</b>：編集画面の「決定の状態」で本決定／仮決定を選べます。仮決定にすると表題の前に「仮」が付き、枠が点線・斜線の背景になります。仮の理由は任意で書け、案件にカーソルを合わせると表示されます。</li>
     <li><b>案件の項目</b>：参加人数・薬品数・協力業者・宿泊などを案件ごとに入力できます（項目は管理者設定で追加・変更）。</li>
     <li><b>人で絞り込み</b>：カレンダーの上の「自分のみ」「表示する人」で、その人が参加する案件だけを表示します。</li>
     <li><b>祝日</b>：日曜日と同じ赤で表示します（管理者設定で変更できます）。</li>
-    <li><b>個人設定</b>：表示名（カレンダーに出る名前）・週の始まりの曜日・メールアドレス・パスワードを変えられます。</li>
+    <li class="edonly"><b>個人設定</b>：表示名（カレンダーに出る名前）・週の始まりの曜日・メールアドレス・パスワードを変えられます。</li>
     <li><b>詳細を見る</b>：ブロックをクリック。参加メンバーはここで確認できます。</li>
-    <li><b>日程を動かす</b>：ブロックをつかんで別の日へドラッグ＆ドロップ。</li>
+    <li class="edonly"><b>日程を動かす</b>：ブロックをつかんで別の日へドラッグ＆ドロップ。</li>
     <li><b>表示の切替</b>：上の「表示」から「表題のみ／標準（＋参加メンバー）／詳細（＋参加事項）」。どの表示でも表題は必ず出ます。</li>
     <li><b>表示モード</b>（上の「表示」の中）：「タブ対応」…どんな大きさの画面でも1か月分の予定が全部入ります（文字は自動で小さくなります）。「縦スクロール」…横幅は画面に合わせ、文字は読みやすい大きさのまま、縦にスクロールして見ます。</li>
     <li><b>月・週・日</b>：見る期間を切り替えます。「前へ」「次へ」で前後へ、「今日」で今日に戻ります。月や週の表示で日付の数字を押すと、その日の1日表示になります。</li>
     <li><b>検索</b>：上の「検索」欄に、現場名・人の名前・作業内容などを入れて Enter。これからの予定と過去の予定に分けて出ます。結果を押すとその日に移動して詳細が開きます。</li>
     <li><b>文字の大きさ</b>：「表示」の中の「－／＋」か Ctrl＋マウスホイールで変えられます。大きくすると縦に伸び、横スクロールは出ません。真ん中のボタンで標準に戻ります。選んだモードと大きさは、ログインした人ごとに覚えています。</li>
     <li><b>変更の反映</b>：誰が変更してもすぐにカレンダーに反映され、全員の「通知」にお知らせが届きます。</li>
-    <li><b>管理者設定</b>：管理者（社長・鳥井さん）にだけ表示されます。メンバー（色・表示名・${esc(W("staff"))}／${esc(W("part"))}）・区分・案件の項目・祝日・メール連携を変えられます。メンバーの並び順は、左の点々をつかんで動かすか、上下の矢印で入れ替えます（「管理者設定を保存」で全員に反映）。</li>
-    <li><b>根本設定</b>：管理者設定の「データ」の中にあります。項目の種類や表示する場所、ボタンの有無、言葉、色などを変えられます。ふだんは触りません。画面が見づらくなって困ったときは、アドレスの最後に #safe を付けて開くと、その端末だけ最初の見た目に戻ります。</li>
-    <li><b>メール</b>：通知ボックスの「✉ メールで送る」で、登録メンバーあてのメールを作成できます。</li>
+    <li class="edonly"><b>管理者設定</b>：管理者（社長・鳥井さん）にだけ表示されます。メンバー（色・表示名・${esc(W("staff"))}／${esc(W("part"))}）・区分・案件の項目・祝日・メール連携を変えられます。メンバーの並び順は、左の点々をつかんで動かすか、上下の矢印で入れ替えます（「管理者設定を保存」で全員に反映）。</li>
+    <li class="edonly"><b>根本設定</b>：管理者設定の「データ」の中にあります。項目の種類や表示する場所、ボタンの有無、言葉、色などを変えられます。ふだんは触りません。画面が見づらくなって困ったときは、アドレスの最後に #safe を付けて開くと、その端末だけ最初の見た目に戻ります。</li>
+    <li class="edonly"><b>メール</b>：通知ボックスの「✉ メールで送る」で、登録メンバーあてのメールを作成できます。</li>
     <li><b>ログイン中の人</b>：右上に表示されます。別の人に代わるときは「ログアウト」してください。</li>
   </ul>
   <div class="actions"><button class="primary" data-act="close">わかった</button></div>`);
@@ -2215,7 +2238,7 @@ weeksEl.addEventListener('dblclick', e => {
 });
 let drag = null;
 weeksEl.addEventListener('dragstart', e => {
-  const bar = e.target.closest('.bar'); if (!bar || bar.dataset.ghost || !UI.on.drag) return e.preventDefault();
+  const bar = e.target.closest('.bar'); if (!bar || bar.dataset.ghost || !UI.on.drag || isViewer()) return e.preventDefault();
   const ev = state.events.find(x => x.id === bar.dataset.id);
   drag = { id: ev.id, offset: diffDays(dayAt(bar.closest('.week'), e.clientX), ev.start) };
   e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ev.id);
@@ -2303,10 +2326,11 @@ const setToken = t => { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStor
 function enterApp(r, c) {                     // ログイン成功後：予定を表示
   cred = c; adopt(r.state, r.version); state.settings.currentUserId = r.userId;
   clearInterval(pollTimer); pollTimer = setInterval(poll, 20000);
-  const m = me(); refreshUi(); firstView(); applyPrefs(m); refreshUi(true); setSync('✓ 最新');
+  const m = me(); if (isViewer(m)) { view.onlyMine = false; if (!seenAt()) setSeen(Date.now()); }   // 初めて開いた端末では、前からあるお知らせを未読にしない
+  refreshUi(); firstView(); applyPrefs(m); refreshUi(true); setSync('✓ 最新');
   try { localStorage.setItem(KEY + '-lastId', m.login); } catch (e) {}
   $('#login').classList.add('hidden'); document.body.classList.remove('locked');
-  render(); toast(`${shortName(m.name)} さん、ようこそ`);
+  render(); toast(`${shortName(m.name)} さん、ようこそ${isViewer(m) ? '（閲覧のみ）' : ''}`);
 }
 async function tryLogin(ev) {
   ev.preventDefault();
