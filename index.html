@@ -797,6 +797,7 @@ function logout(expired) {
   closeModal(); $('#drawer').classList.add('hidden');
   if (state && me()) $('#lgId').value = me().login;
   showLogin();
+  newerScreen().then(v => { if (v && !cred && !$('#lgPass').value) reloadScreen(v); });   // 入力を始めていたら、ログインのときに切り替える
 }
 
 const view = { month: ymd(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), density: 'normal', hidden: new Set(), zoom: 1, mode: 'fit' };
@@ -2323,6 +2324,22 @@ function showLogin() {
 const TOKEN_KEY = KEY + '-token';
 const getToken = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } };
 const setToken = t => { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch (e) {} };
+// 開いたままのタブが古い画面で動き続けないように、ログインとログアウトのとき、公開中の画面と違っていれば読み込み直す
+const APP_VER = 'a4d438be188d';                             // build.ps1 が画面の中身から作った番号を入れる（GitHub Pages 用だけ）
+const FRESH_KEY = KEY + '-fresh';
+async function newerScreen() {                  // 公開中の画面の番号。同じとき、確かめられないときは ''
+  if (!APP_VER || !/^http/.test(location.protocol)) return '';
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 4000);
+  try {
+    const t = await (await fetch(location.pathname, { cache: 'reload', signal: ac.signal })).text();
+    const v = (t.match(/const APP_VER = '([0-9a-f]+)'/) || [])[1] || '';
+    return v && v !== APP_VER && sessionStorage.getItem(FRESH_KEY) !== v ? v : '';   // 同じ番号で読み込み直すのは1回だけ
+  } catch (e) { return ''; } finally { clearTimeout(tm); }
+}
+function reloadScreen(v) {
+  try { sessionStorage.setItem(FRESH_KEY, v); } catch (e) { return false; }
+  location.reload(); return true;
+}
 function enterApp(r, c) {                     // ログイン成功後：予定を表示
   cred = c; adopt(r.state, r.version); state.settings.currentUserId = r.userId;
   clearInterval(pollTimer); pollTimer = setInterval(poll, 20000);
@@ -2340,12 +2357,17 @@ async function tryLogin(ev) {
     const btn = $('#loginForm button[type=submit]');
     btn.disabled = true; $('#lgErr').textContent = '接続中…';
     try {
-      const remember = $('#lgRemember').checked;
+      const remember = $('#lgRemember').checked, newer = newerScreen();
       const r = await api({ action: 'login', login: id, passHash: hashPw(pw), remember });
       if (!r.ok) return fail(r.error === 'auth' ? 'ログインIDかパスワードが違います（5回まちがえると15分ロックされます）'
         : r.error === 'locked' ? 'パスワードを続けてまちがえたため、このIDは15分間ロックされています。時間をおいてください'
         : 'エラーが起きました。時間をおいてもう一度お試しください');
       if (r.token) setToken(r.token);
+      const v = await newer;
+      if (v) {
+        try { localStorage.setItem(KEY + '-lastId', id); if (!r.token) sessionStorage.setItem(FRESH_KEY + 'Msg', '1'); } catch (e) {}
+        if (reloadScreen(v)) return;
+      }
       enterApp(r, r.token ? { token: r.token } : { login: id, passHash: hashPw(pw) });
     } catch (e) { return fail('サーバーに接続できません。通信を確認してください'); }
     finally { btn.disabled = false; }
@@ -2365,8 +2387,10 @@ async function autoLogin() {
   const t = getToken();
   if (!API_URL || !t) return false;
   $('#lgErr').textContent = '読み込み中…';
+  const newer = newerScreen();
   try {
     const r = await api({ action: 'login', token: t });
+    const v = r.ok ? await newer : ''; if (v && reloadScreen(v)) return true;
     if (r.ok) { $('#lgErr').textContent = ''; enterApp(r, { token: t }); return true; }
     setToken('');                              // 期限切れ・無効になった鍵は消す
     $('#lgErr').textContent = 'もう一度ログインしてください';
@@ -2379,6 +2403,7 @@ try { if (!UI_SAFE) UI = compileUi(JSON.parse(localStorage.getItem(KEY + '-ui') 
 try { $('#lgId').value = localStorage.getItem(KEY + '-lastId') || ''; } catch (e) {}
 showLogin();
 if (!API_URL) $('#lgRememberRow').style.display = 'none';
+try { if (sessionStorage.getItem(FRESH_KEY + 'Msg')) { sessionStorage.removeItem(FRESH_KEY + 'Msg'); $('#lgErr').textContent = '画面を新しくしました。もう一度ログインしてください'; } } catch (e) {}
 autoLogin();
 </script>
 </body>
