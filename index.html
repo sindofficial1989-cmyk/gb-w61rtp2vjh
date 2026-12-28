@@ -282,6 +282,7 @@ body.sorting .grip{cursor:grabbing}
 .mc.conf{background:var(--mc);color:#fff}
 .mc.tent{background:#fff;color:var(--mc);border-style:dashed}
 .mc.lead{background:var(--mc);color:#fff;box-shadow:0 0 0 .07em #fff,0 0 0 var(--leadw,.3em) var(--lead,#000);margin-left:.25em;margin-right:.35em}
+.mc.pale{color:#000;border-color:#000}   /* 薄い色の人：黒い文字と黒い線（仮は点線のまま） */
 .mcn .lb2{display:inline-block;margin-left:.3em;padding:0 .35em;border:2px solid #000;background:#fff;color:#000;border-radius:.25em;font-size:.85em;font-weight:700}
 .mcw{display:inline-flex;align-items:center;gap:6px;margin:3px 10px 3px 0}
 .mcw .mc{font-size:16px;min-width:30px;height:30px}
@@ -849,6 +850,7 @@ const MEMBER_COLORS = ['#1d4ed8', '#b91c1c', '#15803d', '#a21caf', '#c2410c', '#
   '#0369a1', '#9f1239', '#4b5563', '#7c2d12', '#047857', '#4338ca', '#a16207', '#9d174d', '#155e75', '#5b21b6'];
 const lum = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
 const contrastWhite = h => 1.05 / (lum(h) + 0.05);
+const isPale = h => contrastWhite(h) < 4.5;                     // 白い文字が読めない薄い色：札は黒い文字と黒い線にする
 function mColor(m, list = state.members) {
   if (m && SAFE_COLOR(m.color) === m.color) return m.color;
   const used = new Set(list.map(x => x.color).filter(Boolean));          // 色が未設定の人には、まだ誰も使っていない色を順に
@@ -861,7 +863,7 @@ const isTent = (e, id) => (e.tentativeIds || []).includes(id);
 const isLead = (e, id) => (e.leaderIds || []).includes(id);
 const evStyle = e => {                          // 背景は区分の色、左端の帯は責任者の色（いなければ区分の色）
   let s = '--c:' + site(e.siteId).color;
-  if (view.colorBy !== 'site') { const m = (e.leaderIds || []).map(member).find(Boolean); if (m) s += ';--lc:' + mColor(m); }
+  if (view.colorBy !== 'site') { const m = (e.leaderIds || []).map(member).find(Boolean); if (m) s += ';--lc:' + (isPale(mColor(m)) ? '#000000' : mColor(m)); }
   return s;
 };
 const mState = (e, id) => isLead(e, id) ? 'lead' : isTent(e, id) ? 'tent' : 'conf';
@@ -872,7 +874,7 @@ const tentBadge = e => e.tentative ? `<span class="tb" title="${esc(W('tentEv') 
 function mChip(m, e, big) {                    // 参加者の札（e があれば仮/本を反映）
   const s = e ? mState(e, m.id) : 'conf', part = m.empType === 'part';
   const label = `${m.name}（${W(part ? 'part' : 'staff')}${e ? '・' + ST_NAME[s] : ''}）`;
-  return `<span class="mc ${part ? 'part' : 'staff'} ${s}" style="--mc:${mColor(m)}" title="${esc(label)}" aria-label="${esc(label)}">${esc(dispName(m))}</span>${big ? `<span class="mcn">${esc(m.name)}${s === 'tent' ? `（${esc(W('tent'))}）` : s === 'lead' ? `<span class="lb2">${esc(W('lead'))}</span>` : ''}</span>` : ''}`;
+  return `<span class="mc ${part ? 'part' : 'staff'} ${s}${isPale(mColor(m)) ? ' pale' : ''}" style="--mc:${mColor(m)}" title="${esc(label)}" aria-label="${esc(label)}">${esc(dispName(m))}</span>${big ? `<span class="mcn">${esc(m.name)}${s === 'tent' ? `（${esc(W('tent'))}）` : s === 'lead' ? `<span class="lb2">${esc(W('lead'))}</span>` : ''}</span>` : ''}`;
 }
 const chipsOf = e => e.memberIds.map(member).filter(Boolean).sort(byLead(e)).map(m => mChip(m, e)).join('');
 // 承認のしくみは廃止（2026-11-25）：誰の変更もすぐ反映。設定を変えられるのは管理者だけ
@@ -1362,7 +1364,7 @@ function detailHtml(e, req, ghostId) {
       <button data-act="close">閉じる</button>
     </div>`;
 }
-const legendText = () => esc(`色地＝${W('conf')}メンバー、白地＝${W('tent')}メンバー、${UI.color.leadc === '#000000' ? '黒い' : ''}太枠＝${W('lead')}。${{ sq: '□', round: '角丸', circle: '○' }[UI.look.staffS]}＝${W('staff')}、${{ sq: '□', round: '角丸', circle: '○' }[UI.look.partS]}＝${W('part')}`);
+const legendText = () => esc(`色地＝${W('conf')}メンバー、点線＝${W('tent')}メンバー、${UI.color.leadc === '#000000' ? '黒い' : ''}太枠＝${W('lead')}。${{ sq: '□', round: '角丸', circle: '○' }[UI.look.staffS]}＝${W('staff')}、${{ sq: '□', round: '角丸', circle: '○' }[UI.look.partS]}＝${W('part')}`);
 // 案件の項目の入力欄（種類ごと）。種類を変えたあとでも、前に入れた内容が消えないように選択肢へ加える
 function fieldInput(f, val) {
   const id = 'cf_' + f.id, at = `class="cf" data-fid="${f.id}"`, lab = `${esc(f.label)}${f.unit ? `（${esc(f.unit)}）` : ''}${f.req ? ' <span class="reqm">必須</span>' : ''}`, ph = f.hint ? ` placeholder="${esc(f.hint)}"` : '';
@@ -1604,7 +1606,7 @@ function openSettings() {
     <div class="${UI.on.p_disp ? '' : 'hidden'}"><h3>表示名</h3>
     <div class="row2"><div><label class="f" for="pDisp">カレンダーに出る名前 <span class="hint">空欄なら名前の1文字目（${esc(shortName(u.name).charAt(0))}）</span></label>
       <input id="pDisp" maxlength="10" value="${esc(u.displayName || '')}" placeholder="${esc(shortName(u.name).charAt(0))}"></div>
-      <div><label class="f">見え方（色・社員／バイトは管理者が設定）</label><div style="padding-top:6px" id="pPrev">${mChip(u, null, true)}</div></div></div></div>
+      <div><label class="f">見え方（色・${esc(W("staff"))}／${esc(W("part"))}は管理者が設定）</label><div style="padding-top:6px" id="pPrev">${mChip(u, null, true)}</div></div></div></div>
     <div class="${UI.on.p_week ? '' : 'hidden'}"><h3>週の始まり</h3>
     <label class="f" for="pWeek">月・週の表示で左端に来る曜日</label>
     <select id="pWeek">${WEEKDAYS.map((w, i) => `<option value="${i}" ${weekStartDay() === i ? 'selected' : ''}>${w}</option>`).join('')}</select></div>
@@ -1613,7 +1615,7 @@ function openSettings() {
     <input id="pMail" type="email" value="${esc(u.email || '')}" placeholder="name@example.com"></div>
     <div class="actions ${UI.on.p_disp || UI.on.p_week || UI.on.p_mail ? '' : 'hidden'}" style="justify-content:flex-start"><button class="primary" data-act="savePersonal">個人設定を保存</button></div>
     ${pwSection()}
-    ${isAdmin() ? `<h3>管理者設定</h3><div class="hint">メンバー・色・社員／バイト・現場区分・祝日・メール連携は管理者設定で変更します。</div>
+    ${isAdmin() ? `<h3>管理者設定</h3><div class="hint">メンバー・色・${esc(W("staff"))}／${esc(W("part"))}・現場区分・祝日・メール連携は管理者設定で変更します。</div>
       <button data-act="openAdmin" style="margin-top:8px">管理者設定を開く</button>` : ''}
     <div class="actions"><button data-act="close">閉じる</button></div>`);
   $('#pDisp').oninput = () => { $('#pPrev').innerHTML = mChip(Object.assign({}, u, { displayName: $('#pDisp').value.trim() }), null, true); };
@@ -1719,7 +1721,7 @@ function renderSettings() {
         <div class="mbody" ${op ? '' : 'hidden'}>
           <label><span class="f">名前</span><input class="mn" value="${esc(m.name)}"></label>
           <label><span class="f">表示名 <span class="hint">空欄なら1文字目</span></span><input class="md" value="${esc(m.displayName || '')}" maxlength="10" placeholder="${esc(shortName(m.name).charAt(0))}"></label>
-          <label><span class="f">色 <span class="hint">白い文字が読める濃さ</span></span><input type="color" class="mcol" value="${m.color}"></label>
+          <label><span class="f">色 <span class="hint">薄い色は黒い文字になります</span></span><input type="color" class="mcol" value="${m.color}"></label>
           <label><span class="f">雇用</span><select class="mt"><option value="staff" ${m.empType !== 'part' ? 'selected' : ''}>${esc(W('staff'))}</option><option value="part" ${m.empType === 'part' ? 'selected' : ''}>${esc(W('part'))}</option></select></label>
           <label><span class="f">ログインID <span class="hint">ローマ字</span></span><input class="ml" value="${esc(m.login || '')}" placeholder="例：Okada"></label>
           <label><span class="f">役割</span><select class="mr"><option value="editor" ${!isAdmin(m) ? 'selected' : ''}>一般</option><option value="admin" ${isAdmin(m) ? 'selected' : ''}>管理者</option></select></label>
@@ -1899,9 +1901,6 @@ function saveSettings() {
   }
   if (!draft.members.some(m => isAdmin(m))) return toast('管理者を1人以上にしてください');
   if (!isAdmin(draft.members.find(m => m.id === me().id))) return toast('自分を一般にすると設定を変えられなくなります。別の管理者のアカウントで変更してください');
-  // 色：白い文字が読める濃さか（コントラスト比4.5以上）
-  const pale = draft.members.find(m => contrastWhite(m.color) < 4.5);
-  if (pale) return adFail('mem', `${pale.name} さんの色が薄すぎて白い文字が読みにくくなります。もう少し濃い色を選んでください`, pale.id);
   // 祝日：日付が正しいものだけ、日付順に
   const badHol = draft.holidays.find(h => !/^\d{4}-\d{2}-\d{2}$/.test(h.date));
   if (badHol) return adFail('hol', `祝日「${badHol.name}」の日付を入れてください`);
@@ -2148,7 +2147,7 @@ function openHelp() {
     <li><b>検索</b>：上の「検索」欄に、現場名・人の名前・作業内容などを入れて Enter。これからの予定と過去の予定に分けて出ます。結果を押すとその日に移動して詳細が開きます。</li>
     <li><b>文字の大きさ</b>：「表示」の中の「－／＋」か Ctrl＋マウスホイールで変えられます。大きくすると縦に伸び、横スクロールは出ません。真ん中のボタンで標準に戻ります。選んだモードと大きさは、ログインした人ごとに覚えています。</li>
     <li><b>変更の反映</b>：誰が変更してもすぐにカレンダーに反映され、全員の「通知」にお知らせが届きます。</li>
-    <li><b>管理者設定</b>：管理者（社長・鳥井さん）にだけ表示されます。メンバー（色・表示名・社員／バイト）・区分・案件の項目・祝日・メール連携を変えられます。メンバーの並び順は、左の点々をつかんで動かすか、上下の矢印で入れ替えます（「管理者設定を保存」で全員に反映）。</li>
+    <li><b>管理者設定</b>：管理者（社長・鳥井さん）にだけ表示されます。メンバー（色・表示名・${esc(W("staff"))}／${esc(W("part"))}）・区分・案件の項目・祝日・メール連携を変えられます。メンバーの並び順は、左の点々をつかんで動かすか、上下の矢印で入れ替えます（「管理者設定を保存」で全員に反映）。</li>
     <li><b>根本設定</b>：管理者設定の「データ」の中にあります。項目の種類や表示する場所、ボタンの有無、言葉、色などを変えられます。ふだんは触りません。画面が見づらくなって困ったときは、アドレスの最後に #safe を付けて開くと、その端末だけ最初の見た目に戻ります。</li>
     <li><b>メール</b>：通知ボックスの「✉ メールで送る」で、登録メンバーあてのメールを作成できます。</li>
     <li><b>ログイン中の人</b>：右上に表示されます。別の人に代わるときは「ログアウト」してください。</li>
